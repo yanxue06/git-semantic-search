@@ -864,7 +864,7 @@ dependencies = [
 
 [[package]]
 name = "git-semantic"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "bincode",
