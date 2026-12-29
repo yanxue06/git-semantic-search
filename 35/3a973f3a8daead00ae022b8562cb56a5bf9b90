@@ -1,0 +1,19 @@
+Cargo.toml
+  s_f9522b64705a6d::t_40e282259e2ebb 76-79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "353a973f3a8daead00ae022b8562cb56a5bf9b90",
+  "prompts": {},
+  "sessions": {
+    "s_f9522b64705a6d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8942e8fb-fdfc-4da2-a952-c72297e31335",
+        "model": "unknown"
+      },
+      "human_author": "Yan Xue <y9xue@uwaterloo.ca>"
+    }
+  }
+}
