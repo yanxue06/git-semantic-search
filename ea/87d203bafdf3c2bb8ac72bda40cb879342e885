@@ -1,0 +1,19 @@
+src/index/storage.rs
+  s_63a300a2cd178e::t_df5b02eaba5cbf 324-327
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ea87d203bafdf3c2bb8ac72bda40cb879342e885",
+  "prompts": {},
+  "sessions": {
+    "s_63a300a2cd178e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4b93baf8-ff86-4de6-b18d-e0504a806809",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Yan Xue <y9xue@uwaterloo.ca>"
+    }
+  }
+}
