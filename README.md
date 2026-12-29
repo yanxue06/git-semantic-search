@@ -95,7 +95,8 @@ git-semantic search "your query here"
 
 That's it. The first search in a repository downloads the embedding model
 (~130MB, once per machine) and indexes the history, saying so as it goes.
-Every search after that answers in about 100ms.
+Every search after that answers in about 100ms, and says so when there are new
+commits to index.
 
 To do that work ahead of time instead — on a new machine, or before a demo:
 

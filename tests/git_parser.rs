@@ -1,4 +1,5 @@
-use git2::{Repository, Signature};
+use git_semantic::git::{GitError, RepositoryParser};
+use git2::{ObjectType, Repository, Signature};
 use std::fs;
 use tempfile::TempDir;
 
@@ -81,33 +82,34 @@ fn test_parse_commits_includes_diff_when_requested() {
 }
 
 #[test]
-fn test_parse_commits_since() {
-    let dir = create_test_repo_with_commits(5, true);
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
+fn test_a_latin_1_commit_keeps_its_message_and_author() {
+    let dir = create_test_repo_with_commits(1, true);
+    let repo = Repository::open(dir.path()).unwrap();
+    let head = repo.head().unwrap().peel_to_commit().unwrap();
 
-    let all = parser.parse_commits(false).unwrap();
-    // all[0] is newest, all[4] is oldest
-    // parse_commits_since(all[2].hash) should return commits newer than all[2]
-    let since = parser.parse_commits_since(&all[2].hash, false).unwrap();
-    assert_eq!(since.len(), 2); // all[0] and all[1]
+    // \xe9 is é in Latin-1, and not valid UTF-8 on its own.
+    let mut raw = format!("tree {}\nparent {}\n", head.tree_id(), head.id()).into_bytes();
+    raw.extend(b"author Ren\xe9 <rene@example.com> 1700000000 +0000\n");
+    raw.extend(b"committer Ren\xe9 <rene@example.com> 1700000000 +0000\n");
+    raw.extend(b"\nparse caf\xe9 menus from YAML\n");
+    let oid = repo.odb().unwrap().write(ObjectType::Commit, &raw).unwrap();
+    repo.head().unwrap().set_target(oid, "latin-1").unwrap();
+
+    let commits = RepositoryParser::new(dir.path())
+        .unwrap()
+        .parse_commits(false)
+        .unwrap();
+    assert!(commits[0].message.ends_with("menus from YAML\n"));
+    assert!(commits[0].author.starts_with("Ren"));
 }
 
 #[test]
-fn test_parse_commits_since_nonexistent_hash() {
-    let dir = create_test_repo_with_commits(2, true);
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
-    let result = parser.parse_commits_since("0000000000000000000000000000000000000000", false);
-    assert!(result.is_err());
-}
+fn test_a_repository_without_commits_is_its_own_error() {
+    let dir = TempDir::new().unwrap();
+    Repository::init(dir.path()).unwrap();
 
-#[test]
-fn test_parse_commits_since_head_returns_empty() {
-    let dir = create_test_repo_with_commits(3, true);
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
-    let all = parser.parse_commits(false).unwrap();
-    // Since the newest commit, there should be 0 new commits
-    let since = parser.parse_commits_since(&all[0].hash, false).unwrap();
-    assert!(since.is_empty());
+    let parser = RepositoryParser::new(dir.path()).unwrap();
+    assert!(matches!(parser.parse_commits(false), Err(GitError::NoHead)));
 }
 
 #[test]

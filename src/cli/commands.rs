@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use indicatif::{ProgressBar, ProgressStyle};
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::time::Instant;
@@ -12,7 +13,7 @@ use crate::embedding::{
     clear_active_model, download_repo, downloaded_models, model_dir, model_files_present,
     parse_model_choice, read_model_settings, save_active_model,
 };
-use crate::git::{GitError, RepositoryParser};
+use crate::git::RepositoryParser;
 use crate::index::{EXACT_SCAN_THRESHOLD, IndexBuilder, IndexError, IndexStorage, SemanticIndex};
 use crate::search::{SearchEngine, SearchOptions, SearchStrategy};
 use crate::text::Bm25Params;
@@ -99,13 +100,17 @@ fn download_model(manager: &ModelManager, progress: Progress) -> Result<()> {
     Ok(())
 }
 
-pub fn index(repo_path: &str, include_diffs: bool, force: bool) -> Result<()> {
+/// `include_diffs` is the mode the user asked for. `None` keeps the mode the
+/// index already has, and means full for a new one.
+pub fn index(repo_path: &str, include_diffs: Option<bool>, force: bool) -> Result<()> {
     let path = Path::new(repo_path);
     let storage = IndexStorage::new(path)?;
 
     let existing_index = match storage.load() {
         Ok(idx) => Some(idx),
         Err(IndexError::IndexNotFound) => None,
+        // A rebuild is the way out of an index that no longer loads.
+        Err(IndexError::Bincode(_)) if force => None,
         Err(e) => return Err(e).context("Failed to load existing index"),
     };
 
@@ -114,6 +119,7 @@ pub fn index(repo_path: &str, include_diffs: bool, force: bool) -> Result<()> {
             let existing_mode = existing.metadata.include_diffs;
 
             if force {
+                let include_diffs = include_diffs.unwrap_or(true);
                 // Force rebuild — warn if downgrading from full to quick
                 if existing_mode && !include_diffs {
                     println!(
@@ -126,6 +132,8 @@ pub fn index(repo_path: &str, include_diffs: bool, force: bool) -> Result<()> {
                 full_index(path, &storage, include_diffs, Progress::Stdout)?;
                 return Ok(());
             }
+
+            let include_diffs = include_diffs.unwrap_or(existing_mode);
 
             let active_model = ModelManager::new()?.model_version();
             if existing.model_version != active_model {
@@ -149,7 +157,7 @@ pub fn index(repo_path: &str, include_diffs: bool, force: bool) -> Result<()> {
                          To downgrade to quick mode (smaller index), run with --force.\n\
                          Note: switching back to full mode later will require re-embedding all commits.\n"
                     );
-                    incremental_index(path, &storage, existing, existing_mode)?;
+                    incremental_index(path, &storage, existing)?;
                 } else {
                     // Quick index exists, full requested — requires re-embedding everything
                     println!(
@@ -162,10 +170,15 @@ pub fn index(repo_path: &str, include_diffs: bool, force: bool) -> Result<()> {
                 return Ok(());
             }
 
-            incremental_index(path, &storage, existing, include_diffs)?;
+            incremental_index(path, &storage, existing)?;
         }
         None => {
-            full_index(path, &storage, include_diffs, Progress::Stdout)?;
+            full_index(
+                path,
+                &storage,
+                include_diffs.unwrap_or(true),
+                Progress::Stdout,
+            )?;
         }
     }
 
@@ -194,11 +207,6 @@ fn full_index(
     let model_manager = ensure_model(progress)?;
     let mut builder = IndexBuilder::new(model_manager, include_diffs)?;
 
-    // Commits are in newest-first order from revwalk; track HEAD as last_commit
-    if let Some(first) = commits.first() {
-        builder.set_last_commit(first.hash.clone());
-    }
-
     let pb = make_progress_bar(commits.len() as u64);
 
     for commit in commits {
@@ -218,31 +226,29 @@ fn full_index(
     Ok(index)
 }
 
-fn incremental_index(
-    path: &Path,
-    storage: &IndexStorage,
-    existing: SemanticIndex,
-    include_diffs: bool,
-) -> Result<()> {
+/// Bring an index in line with the history HEAD has now: embed the commits it
+/// lacks, keep the rest as they are, and drop the ones HEAD can't reach anymore.
+///
+/// Comparing against the whole history, rather than walking back to the last
+/// indexed commit, is what catches a merged branch whose commits are older.
+fn incremental_index(path: &Path, storage: &IndexStorage, existing: SemanticIndex) -> Result<()> {
     let parser = RepositoryParser::new(path)?;
+    let history = parser.history()?;
 
-    let new_commits = match parser.parse_commits_since(&existing.last_commit, include_diffs) {
-        Ok(commits) => commits,
-        Err(GitError::CommitNotFound(_)) => {
-            println!(
-                "⚠️  Previously indexed commit {} not found in history (was the branch rebased?).",
-                &existing.last_commit[..7.min(existing.last_commit.len())]
-            );
-            println!("Re-indexing from scratch...\n");
-            full_index(path, storage, include_diffs, Progress::Stdout)?;
-            return Ok(());
-        }
-        Err(err) => {
-            return Err(err.into());
-        }
-    };
+    let mut indexed = HashSet::new();
+    for entry in &existing.entries {
+        indexed.insert(entry.commit.hash.clone());
+    }
 
-    if new_commits.is_empty() {
+    let mut added = 0;
+    for oid in &history {
+        if !indexed.contains(&oid.to_string()) {
+            added += 1;
+        }
+    }
+    let removed = indexed.len() + added - history.len();
+
+    if added == 0 && removed == 0 {
         println!(
             "✅ Index is already up to date! ({} commits indexed)",
             existing.entries.len()
@@ -250,27 +256,28 @@ fn incremental_index(
         return Ok(());
     }
 
+    let include_diffs = existing.metadata.include_diffs;
     let mode = if include_diffs { "full" } else { "quick" };
     println!(
         "📚 Updating index ({} mode): {} ({} new commits)\n",
         mode,
         path.display(),
-        new_commits.len()
+        added
     );
+    if removed > 0 {
+        println!("Dropping {removed} commits that are no longer in the history\n");
+    }
 
     let model_manager = ensure_model(Progress::Stdout)?;
     let mut builder = IndexBuilder::from_existing(existing, model_manager)?;
 
-    // New commits are newest-first; update last_commit to the newest
-    if let Some(first) = new_commits.first() {
-        builder.set_last_commit(first.hash.clone());
-    }
+    let pb = make_progress_bar(added as u64);
 
-    let pb = make_progress_bar(new_commits.len() as u64);
-
-    for commit in new_commits {
-        builder.add_commit(commit)?;
-        pb.inc(1);
+    for oid in history {
+        if !builder.keep_commit(&oid.to_string()) {
+            builder.add_commit(parser.parse_commit(oid, include_diffs)?)?;
+            pb.inc(1);
+        }
     }
 
     pb.finish_with_message("✅ New commits indexed");
@@ -290,7 +297,7 @@ pub fn update(repo_path: &str) -> Result<()> {
         "Note: `git-semantic index` now automatically handles incremental updates.\n\
          The `update` command will be removed in a future release.\n"
     );
-    index(repo_path, true, false)
+    index(repo_path, None, false)
 }
 
 pub fn search(repo_path: &str, request: SearchRequest) -> Result<()> {
@@ -327,6 +334,11 @@ pub fn search(repo_path: &str, request: SearchRequest) -> Result<()> {
     } else {
         index
     };
+
+    let head = RepositoryParser::new(path)?.head();
+    if head.is_ok_and(|head| head.to_string() != index.last_commit) {
+        eprintln!("Note: HEAD has moved since this index was built. Run `index` to catch up.\n");
+    }
 
     // BM25 is cheap to build and independent of repository size, so it is
     // loaded whenever lexical retrieval is in play.
