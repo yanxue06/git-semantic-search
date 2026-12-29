@@ -1,0 +1,14 @@
+.github/workflows/ci.yaml
+  h_3e87e3b994852b 7,40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ac47b6b65a31e7f5e08811d0d70c008f9d4d97d5",
+  "prompts": {},
+  "humans": {
+    "h_3e87e3b994852b": {
+      "author": "Yan Xue <y9xue@uwaterloo.ca>"
+    }
+  }
+}
