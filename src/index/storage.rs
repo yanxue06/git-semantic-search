@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use git2::Repository;
+use git2::{ErrorCode, Repository};
 
 use crate::text::{Bm25Index, Bm25Params};
 use crate::vector::{HnswIndex, HnswParams};
@@ -32,7 +32,7 @@ impl IndexStorage {
     /// somewhere else entirely.
     pub fn new(repo_path: &Path) -> Result<Self, IndexError> {
         let git_dir = Repository::discover(repo_path)
-            .map_err(|_| discovery_failure(repo_path))?
+            .map_err(|err| discovery_failure(repo_path, err))?
             .path()
             .to_path_buf();
 
@@ -182,9 +182,13 @@ impl IndexStorage {
 }
 
 /// Tell "you are not in a repository" apart from "this repository's pointer is
-/// broken". Both stop the command, but only one of them is the user's fault,
-/// and the hints they carry say different things.
-fn discovery_failure(repo_path: &Path) -> IndexError {
+/// broken" and "git's library refuses to open it". All three stop the command,
+/// but only the first is the user's fault, and the hints they carry say
+/// different things.
+fn discovery_failure(repo_path: &Path, err: git2::Error) -> IndexError {
+    if err.code() != ErrorCode::NotFound {
+        return IndexError::CannotOpenRepository(err);
+    }
     if repo_path.join(".git").exists() {
         IndexError::InvalidGitFile
     } else {
@@ -348,6 +352,23 @@ mod tests {
             IndexStorage::new(dir.path()),
             Err(IndexError::InvalidGitFile)
         ));
+    }
+
+    #[test]
+    fn test_a_repository_git_cannot_open_says_why() {
+        let dir = create_git_repo();
+        fs::write(git_dir(&dir).join("config"), "[broken\n").unwrap();
+
+        // From a subdirectory too, where there is no .git to look at.
+        let subdirectory = dir.path().join("src");
+        fs::create_dir(&subdirectory).unwrap();
+
+        for path in [dir.path(), &subdirectory] {
+            let Err(IndexError::CannotOpenRepository(reason)) = IndexStorage::new(path) else {
+                panic!("wrong error for {}", path.display());
+            };
+            assert!(reason.message().contains("config"), "{reason}");
+        }
     }
 
     #[test]

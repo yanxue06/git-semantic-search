@@ -5,6 +5,9 @@ pub enum IndexError {
     #[error("not a git repository: .git directory not found")]
     NotAGitRepository,
 
+    #[error("unable to open the git repository")]
+    CannotOpenRepository(#[source] git2::Error),
+
     #[error("invalid .git file format — unable to resolve worktree path")]
     InvalidGitFile,
 
@@ -37,6 +40,9 @@ impl IndexError {
             Self::NotAGitRepository => {
                 Some("Make sure you're inside a git repository, or use --path to specify one.")
             }
+            Self::CannotOpenRepository(_) => Some(
+                "If git itself works here, the repository may use a format this tool can't read yet.",
+            ),
             Self::InvalidGitFile => {
                 Some("The .git file may be corrupted. This can happen with broken worktree setups.")
             }
@@ -70,6 +76,7 @@ impl IndexError {
             Self::Bincode(_) => "E3007",
             Self::Embedding(_) => "E3008",
             Self::ModelMismatch { .. } => "E3009",
+            Self::CannotOpenRepository(_) => "E3010",
         }
     }
 }
