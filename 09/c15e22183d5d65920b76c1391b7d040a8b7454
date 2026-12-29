@@ -1,0 +1,19 @@
+.github/workflows/ci.yaml
+  s_63a300a2cd178e::t_76b4f43e7d84d8 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "09c15e22183d5d65920b76c1391b7d040a8b7454",
+  "prompts": {},
+  "sessions": {
+    "s_63a300a2cd178e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4b93baf8-ff86-4de6-b18d-e0504a806809",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Yan Xue <y9xue@uwaterloo.ca>"
+    }
+  }
+}
