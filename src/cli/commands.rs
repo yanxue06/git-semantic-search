@@ -79,6 +79,10 @@ fn ensure_model(progress: Progress) -> Result<ModelManager> {
 }
 
 fn download_model(manager: &ModelManager, progress: Progress) -> Result<()> {
+    if let ModelSource::Local(dir) = &manager.spec().source {
+        return Err(EmbeddingError::local_model_missing(dir).into());
+    }
+
     progress.say(&format!(
         "📥 Downloading embedding model ({})...",
         manager.spec().name()
@@ -320,7 +324,7 @@ pub fn search(repo_path: &str, request: SearchRequest) -> Result<()> {
     // Vectors from different models can't be compared, so an index another
     // model built is re-embedded before it is searched. Keyword-only search
     // reads no vectors and skips that.
-    let model_manager = ModelManager::new()?;
+    let mut model_manager = ModelManager::new()?;
     let active_model = model_manager.model_version();
     let index = if mode.uses_semantic() && index.model_version != active_model {
         reembed(path, &storage, &index, &active_model)?
@@ -345,9 +349,10 @@ pub fn search(repo_path: &str, request: SearchRequest) -> Result<()> {
         None
     };
 
-    // Below the exact-scan threshold the graph is never consulted, so don't pay
-    // to load or build it either.
-    let graph = if exact || index.entries.len() <= EXACT_SCAN_THRESHOLD {
+    // Keyword-only search and small repositories never consult the graph, so
+    // don't pay to load or build it either.
+    let small = index.entries.len() <= EXACT_SCAN_THRESHOLD;
+    let graph = if exact || small || !mode.uses_semantic() {
         None
     } else {
         let build_started = Instant::now();
@@ -362,7 +367,13 @@ pub fn search(repo_path: &str, request: SearchRequest) -> Result<()> {
         Some(graph)
     };
 
-    let mut engine = SearchEngine::new(model_manager)?;
+    if mode.uses_semantic() {
+        if !model_manager.is_model_downloaded() {
+            download_model(&model_manager, Progress::Stderr)?;
+        }
+        model_manager.init()?;
+    }
+    let mut engine = SearchEngine::new(model_manager);
 
     let started = Instant::now();
     let outcome = engine.search(

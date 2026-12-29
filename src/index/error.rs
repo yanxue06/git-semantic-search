@@ -51,7 +51,7 @@ impl IndexError {
             Self::Bincode(_) => Some(
                 "The index may be from an incompatible version. Rebuild with: git-semantic index --force",
             ),
-            Self::Embedding(_) => None, // Delegate to EmbeddingError's own hint
+            Self::Embedding(err) => err.hint(),
             Self::ModelMismatch { .. } => {
                 Some("Rebuild it with the active model: git-semantic index --force")
             }

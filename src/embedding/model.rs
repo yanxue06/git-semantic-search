@@ -141,7 +141,10 @@ impl ModelManager {
     }
 
     pub fn encode_text(&mut self, text: &str) -> Result<Embedding, EmbeddingError> {
-        debug!("Encoding text: {}", &text[..text.len().min(50)]);
+        debug!(
+            "Encoding text: {}",
+            text.chars().take(50).collect::<String>()
+        );
 
         let session = self
             .session
