@@ -321,12 +321,10 @@ mod tests {
         // Resolving `../modules/sub` against the process's working directory
         // instead of the submodule lands the index outside the repository
         // entirely, so pin it to the git dir the pointer actually names.
-        assert!(
-            storage
-                .index_path()
-                .starts_with(fs::canonicalize(&real_git_dir).unwrap()),
-            "index belongs in the resolved git dir, got {}",
-            storage.index_path().display()
+        let index_dir = storage.index_path().parent().unwrap();
+        assert_eq!(
+            fs::canonicalize(index_dir).unwrap(),
+            fs::canonicalize(&real_git_dir).unwrap()
         );
         storage.save(&sample_index()).unwrap();
         assert_eq!(
