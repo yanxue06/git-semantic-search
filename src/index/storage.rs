@@ -41,9 +41,13 @@ impl IndexStorage {
         })
     }
 
+    /// Write the index beside the current one, then swap it in, so a full disk
+    /// or a Ctrl-C can't cost the user an index that took minutes to build.
     pub fn save(&self, index: &SemanticIndex) -> Result<(), IndexError> {
         let encoded = bincode::serialize(index)?;
-        fs::write(&self.index_path, encoded)?;
+        let unfinished = self.sidecar_path("tmp");
+        fs::write(&unfinished, encoded)?;
+        fs::rename(&unfinished, &self.index_path)?;
         Ok(())
     }
 
@@ -399,6 +403,19 @@ mod tests {
 
         let loaded = storage.load().unwrap();
         assert_eq!(loaded.last_commit, "second");
+    }
+
+    #[test]
+    fn test_a_failed_save_leaves_the_old_index_alone() {
+        let dir = create_git_repo();
+        let storage = IndexStorage::new(dir.path()).unwrap();
+        storage.save(&sample_index()).unwrap();
+
+        // A directory in the way makes the write fail, as a full disk would.
+        fs::create_dir(git_dir(&dir).join("semantic-index.tmp")).unwrap();
+        assert!(storage.save(&index_with(3)).is_err());
+
+        assert_eq!(storage.load().unwrap().last_commit, "abc1234");
     }
 
     #[test]

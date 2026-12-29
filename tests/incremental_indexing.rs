@@ -38,28 +38,6 @@ fn create_test_repo_with_commits(num_commits: usize) -> TempDir {
     dir
 }
 
-/// Add more commits on top of an existing repo.
-fn add_commits(dir: &TempDir, count: usize, start_idx: usize) {
-    let repo = Repository::open(dir.path()).unwrap();
-    let sig = Signature::now("Test Author", "test@example.com").unwrap();
-
-    for i in start_idx..(start_idx + count) {
-        let filename = format!("file_{i}.txt");
-        fs::write(dir.path().join(&filename), format!("content {i}")).unwrap();
-        let mut index = repo.index().unwrap();
-        index.add_path(std::path::Path::new(&filename)).unwrap();
-        index.write().unwrap();
-
-        let tree_id = repo.index().unwrap().write_tree().unwrap();
-        let tree = repo.find_tree(tree_id).unwrap();
-
-        let head = repo.head().unwrap().peel_to_commit().unwrap();
-        let message = format!("feat: add feature {i}");
-        repo.commit(Some("HEAD"), &sig, &sig, &message, &tree, &[&head])
-            .unwrap();
-    }
-}
-
 fn make_entry(hash: &str, message: &str, diff: &str) -> IndexEntry {
     IndexEntry {
         commit: CommitInfo {
@@ -149,69 +127,6 @@ fn test_incremental_save_preserves_old_entries_and_adds_new() {
     assert_eq!(loaded.metadata.total_commits, 5);
     assert_eq!(loaded.entries[0].commit.message, "feat: fifth");
     assert_eq!(loaded.entries[4].commit.message, "feat: third");
-}
-
-#[test]
-fn test_index_up_to_date_no_new_commits() {
-    let dir = create_test_repo_with_commits(3);
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
-
-    // Get all commits
-    let all = parser.parse_commits(false).unwrap();
-    assert_eq!(all.len(), 3);
-
-    // Mark the newest as last_commit, then query for new commits
-    let since = parser.parse_commits_since(&all[0].hash, false).unwrap();
-    assert!(
-        since.is_empty(),
-        "no new commits should be found when index is up to date"
-    );
-}
-
-#[test]
-fn test_incremental_only_returns_new_commits() {
-    let dir = create_test_repo_with_commits(3);
-
-    // Get the commit hashes before adding more
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
-    let initial = parser.parse_commits(false).unwrap();
-    let last_indexed = initial[0].hash.clone(); // newest commit
-
-    // Add 2 more commits
-    add_commits(&dir, 2, 3);
-
-    // Now parse_commits_since should only return the 2 new ones
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
-    let new_commits = parser.parse_commits_since(&last_indexed, false).unwrap();
-    assert_eq!(
-        new_commits.len(),
-        2,
-        "should only return 2 new commits, got {}",
-        new_commits.len()
-    );
-
-    // Verify they are the NEW commits (feature 3 and 4)
-    assert!(new_commits[0].message.contains("4")); // newest first
-    assert!(new_commits[1].message.contains("3"));
-}
-
-#[test]
-fn test_incremental_does_not_include_boundary_commit() {
-    let dir = create_test_repo_with_commits(5);
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
-
-    let all = parser.parse_commits(false).unwrap();
-    // Index up to commit [2] (the middle one)
-    let since = parser.parse_commits_since(&all[2].hash, false).unwrap();
-
-    // Should get commits [0] and [1] but NOT [2]
-    assert_eq!(since.len(), 2);
-    for c in &since {
-        assert_ne!(
-            c.hash, all[2].hash,
-            "boundary commit should not be included"
-        );
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -326,25 +241,6 @@ fn test_mode_preserved_through_save_load_cycle() {
 }
 
 // ---------------------------------------------------------------------------
-// Tests: Rebase detection via parse_commits_since
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_rebase_detection_commit_not_found() {
-    let dir = create_test_repo_with_commits(3);
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
-
-    // Use a hash that doesn't exist in this repo
-    let fake_hash = "0000000000000000000000000000000000000000";
-    let result = parser.parse_commits_since(fake_hash, false);
-
-    assert!(
-        result.is_err(),
-        "should error when last_commit hash is not found (rebase scenario)"
-    );
-}
-
-// ---------------------------------------------------------------------------
 // Tests: last_commit tracking
 // ---------------------------------------------------------------------------
 
@@ -371,74 +267,6 @@ fn test_last_commit_is_newest_commit_hash() {
         index.last_commit, newest_hash,
         "last_commit should be the newest commit hash"
     );
-}
-
-#[test]
-fn test_last_commit_updated_after_incremental() {
-    let dir = create_test_repo_with_commits(3);
-    let storage = IndexStorage::new(dir.path()).unwrap();
-
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
-    let initial = parser.parse_commits(false).unwrap();
-    let initial_head = initial[0].hash.clone();
-
-    // Save initial index
-    let index = make_index_with_entries(
-        initial
-            .into_iter()
-            .map(|c| IndexEntry {
-                commit: c,
-                embedding: vec![0.1; 384],
-            })
-            .collect(),
-        false,
-    );
-    storage.save(&index).unwrap();
-
-    // Add more commits
-    add_commits(&dir, 2, 3);
-
-    // Get the new HEAD
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
-    let all = parser.parse_commits(false).unwrap();
-    let new_head = all[0].hash.clone();
-
-    assert_ne!(
-        initial_head, new_head,
-        "HEAD should have changed after adding commits"
-    );
-
-    // Simulate incremental: load, add new commits, save with new last_commit
-    let loaded = storage.load().unwrap();
-    assert_eq!(loaded.last_commit, initial_head);
-
-    let new_commits = parser
-        .parse_commits_since(&loaded.last_commit, false)
-        .unwrap();
-    assert_eq!(new_commits.len(), 2);
-
-    // Build updated index — new_commits are newest-first, so [0] is the new HEAD
-    let newest_new_hash = new_commits[0].hash.clone();
-    let mut new_entries: Vec<IndexEntry> = new_commits
-        .into_iter()
-        .map(|c| IndexEntry {
-            commit: c,
-            embedding: vec![0.1; 384],
-        })
-        .collect();
-    new_entries.extend(loaded.entries);
-
-    let mut updated_index = make_index_with_entries(new_entries, false);
-    // Explicitly set last_commit to the newest commit (as the real code does)
-    updated_index.last_commit = newest_new_hash;
-    storage.save(&updated_index).unwrap();
-
-    let final_loaded = storage.load().unwrap();
-    assert_eq!(
-        final_loaded.last_commit, new_head,
-        "last_commit should be updated to new HEAD after incremental"
-    );
-    assert_eq!(final_loaded.entries.len(), 5);
 }
 
 // ---------------------------------------------------------------------------
@@ -474,145 +302,9 @@ fn test_index_entries_have_unique_hashes() {
     );
 }
 
-#[test]
-fn test_incremental_entries_dont_duplicate_existing() {
-    let dir = create_test_repo_with_commits(3);
-    let storage = IndexStorage::new(dir.path()).unwrap();
-
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
-    let all = parser.parse_commits(false).unwrap();
-    let initial_head = all[0].hash.clone();
-
-    // Save initial index
-    let index = make_index_with_entries(
-        all.iter()
-            .map(|c| IndexEntry {
-                commit: c.clone(),
-                embedding: vec![0.1; 384],
-            })
-            .collect(),
-        false,
-    );
-    storage.save(&index).unwrap();
-
-    // parse_commits_since should return empty (no new commits)
-    let new_commits = parser.parse_commits_since(&initial_head, false).unwrap();
-    assert!(
-        new_commits.is_empty(),
-        "no duplicates: parse_commits_since should return 0 when up to date"
-    );
-
-    // Loaded index should still have exactly 3
-    let loaded = storage.load().unwrap();
-    assert_eq!(loaded.entries.len(), 3);
-}
-
 // ---------------------------------------------------------------------------
 // Tests: Edge cases
 // ---------------------------------------------------------------------------
-
-#[test]
-fn test_single_commit_repo_incremental() {
-    let dir = create_test_repo_with_commits(1);
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
-
-    let all = parser.parse_commits(false).unwrap();
-    assert_eq!(all.len(), 1);
-
-    // Since HEAD is the only commit, no new commits
-    let since = parser.parse_commits_since(&all[0].hash, false).unwrap();
-    assert!(since.is_empty());
-
-    // Add one commit
-    add_commits(&dir, 1, 1);
-
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
-    let since = parser.parse_commits_since(&all[0].hash, false).unwrap();
-    assert_eq!(since.len(), 1);
-    assert!(since[0].message.contains("1"));
-}
-
-#[test]
-fn test_many_new_commits_incremental() {
-    let dir = create_test_repo_with_commits(2);
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
-    let all = parser.parse_commits(false).unwrap();
-    let head = all[0].hash.clone();
-
-    // Add many commits
-    add_commits(&dir, 50, 2);
-
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
-    let since = parser.parse_commits_since(&head, false).unwrap();
-    assert_eq!(
-        since.len(),
-        50,
-        "should find exactly 50 new commits, got {}",
-        since.len()
-    );
-}
-
-#[test]
-fn test_incremental_with_diffs() {
-    let dir = create_test_repo_with_commits(3);
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
-
-    let all = parser.parse_commits(true).unwrap();
-    // Verify diffs are populated
-    for commit in &all[..all.len() - 1] {
-        // Skip initial commit which may have diff
-        assert!(
-            !commit.diff_summary.is_empty() || commit.message.contains("0"),
-            "full-mode commits should have diffs: {}",
-            commit.message
-        );
-    }
-
-    let head = all[0].hash.clone();
-    add_commits(&dir, 2, 3);
-
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
-    let new_commits = parser.parse_commits_since(&head, true).unwrap();
-    assert_eq!(new_commits.len(), 2);
-
-    // New commits in full mode should also have diffs
-    for commit in &new_commits {
-        assert!(
-            !commit.diff_summary.is_empty(),
-            "new full-mode commits should have diffs: {}",
-            commit.message
-        );
-    }
-}
-
-#[test]
-fn test_incremental_without_diffs() {
-    let dir = create_test_repo_with_commits(3);
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
-
-    let all = parser.parse_commits(false).unwrap();
-    // Verify diffs are NOT populated in quick mode
-    for commit in &all {
-        assert!(
-            commit.diff_summary.is_empty(),
-            "quick-mode commits should not have diffs"
-        );
-    }
-
-    let head = all[0].hash.clone();
-    add_commits(&dir, 2, 3);
-
-    let parser = git_semantic::git::RepositoryParser::new(dir.path()).unwrap();
-    let new_commits = parser.parse_commits_since(&head, false).unwrap();
-    assert_eq!(new_commits.len(), 2);
-
-    for commit in &new_commits {
-        assert!(
-            commit.diff_summary.is_empty(),
-            "new quick-mode commits should not have diffs"
-        );
-    }
-}
 
 #[test]
 fn test_index_created_at_preserved_on_incremental_update() {

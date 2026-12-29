@@ -5,9 +5,6 @@ pub enum GitError {
     #[error("not a git repository or unable to open")]
     RepositoryNotFound(#[source] git2::Error),
 
-    #[error("commit {0} not found in history — index may be stale after a rebase or force push")]
-    CommitNotFound(String),
-
     #[error("failed to walk commit history: no HEAD found")]
     NoHead,
 
@@ -25,9 +22,6 @@ impl GitError {
             Self::RepositoryNotFound(_) => {
                 Some("Make sure you're inside a git repository, or use --path to specify one.")
             }
-            Self::CommitNotFound(_) => Some(
-                "The index references commits that no longer exist. Run: git-semantic index --force",
-            ),
             Self::NoHead => {
                 Some("The repository has no commits yet. Make at least one commit before indexing.")
             }
@@ -42,7 +36,6 @@ impl GitError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::RepositoryNotFound(_) => "E2001",
-            Self::CommitNotFound(_) => "E2002",
             Self::NoHead => "E2003",
             Self::RevwalkFailed(_) => "E2004",
             Self::Git(_) => "E2005",

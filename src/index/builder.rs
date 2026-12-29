@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::Utc;
 use tracing::debug;
 
@@ -6,11 +8,13 @@ use crate::git::CommitInfo;
 
 use super::{IndexEntry, IndexError, SemanticIndex};
 
+/// Collects entries newest first, so the first one is always HEAD.
 pub struct IndexBuilder {
     entries: Vec<IndexEntry>,
+    /// Entries of the index being updated, by commit hash, until they are kept.
+    stored: HashMap<String, IndexEntry>,
     model_manager: ModelManager,
     model_version: String,
-    last_commit: Option<String>,
     include_diffs: bool,
     created_at: Option<chrono::DateTime<Utc>>,
 }
@@ -22,9 +26,9 @@ impl IndexBuilder {
 
         Ok(Self {
             entries: Vec::new(),
+            stored: HashMap::new(),
             model_manager,
             model_version,
-            last_commit: None,
             include_diffs,
             created_at: None,
         })
@@ -49,27 +53,34 @@ impl IndexBuilder {
         let include_diffs = index.metadata.include_diffs;
         let created_at = Some(index.metadata.created_at);
 
+        let mut stored = HashMap::new();
+        for entry in index.entries {
+            stored.insert(entry.commit.hash.clone(), entry);
+        }
+
         Ok(Self {
-            entries: index.entries,
+            entries: Vec::new(),
+            stored,
             model_manager,
             model_version,
-            last_commit: Some(index.last_commit),
             include_diffs,
             created_at,
         })
     }
 
-    /// Set the newest indexed commit hash (should be HEAD or newest new commit).
-    pub fn set_last_commit(&mut self, hash: String) {
-        self.last_commit = Some(hash);
+    /// Carry a commit over from the index being updated, vector and all.
+    /// Returns false if that index doesn't have it.
+    pub fn keep_commit(&mut self, hash: &str) -> bool {
+        match self.stored.remove(hash) {
+            Some(entry) => {
+                self.entries.push(entry);
+                true
+            }
+            None => false,
+        }
     }
 
     pub fn add_commit(&mut self, commit: CommitInfo) -> Result<(), IndexError> {
-        if self.entries.iter().any(|e| e.commit.hash == commit.hash) {
-            debug!("Commit {} already indexed, skipping", &commit.hash[..7]);
-            return Ok(());
-        }
-
         debug!("Adding commit: {}", &commit.hash[..7]);
 
         let text = commit.to_text(self.include_diffs);
@@ -83,7 +94,10 @@ impl IndexBuilder {
     }
 
     pub fn build(self) -> SemanticIndex {
-        let last_commit = self.last_commit.unwrap_or_else(|| "unknown".to_string());
+        let last_commit = match self.entries.first() {
+            Some(newest) => newest.commit.hash.clone(),
+            None => "unknown".to_string(),
+        };
 
         let mut index = SemanticIndex::new(self.model_version, last_commit, self.include_diffs);
         index.entries = self.entries;

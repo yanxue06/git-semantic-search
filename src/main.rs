@@ -246,7 +246,13 @@ fn main() {
             path,
         } => {
             let repo_path = path.unwrap_or_else(|| ".".to_string());
-            let include_diffs = full || !quick;
+            let include_diffs = if full {
+                Some(true)
+            } else if quick {
+                Some(false)
+            } else {
+                None
+            };
             cli::commands::index(&repo_path, include_diffs, force)
         }
         Commands::Update { path } => {
