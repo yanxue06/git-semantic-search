@@ -1,0 +1,23 @@
+README.md
+  s_63a300a2cd178e::t_25c02666c892fa 70
+Cargo.toml
+  s_63a300a2cd178e::t_03af63fdaa0c38 29-36
+.github/workflows/ci.yaml
+  s_63a300a2cd178e::t_6a13ad90839a7c 8-10,22,79-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b956614ae7ea38ac4eb97f3bc7b09b8bfacbbc7c",
+  "prompts": {},
+  "sessions": {
+    "s_63a300a2cd178e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4b93baf8-ff86-4de6-b18d-e0504a806809",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Yan Xue <y9xue@uwaterloo.ca>"
+    }
+  }
+}
