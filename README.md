@@ -70,7 +70,7 @@ git log -S "mutex"        # Maybe? 🤷
 cargo install git-semantic
 ```
 
-Alternatively, you can also install from the latest release compatible with your OS on the [releases page](https://github.com/yanxue06/git-semantic-search/releases). 
+Alternatively, download the archive for your OS from the [releases page](https://github.com/yanxue06/git-semantic-search/releases) and put its contents on your `PATH`.
 
 Because the binary is named `git-semantic`, git picks it up as a subcommand for free:
 

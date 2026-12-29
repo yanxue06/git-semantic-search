@@ -1,33 +1,142 @@
 name: Release
 
+# Merging a PR with the `release` label ships everything since the last tag.
+# To release without a PR: gh workflow run release.yaml -f dry-run=false
 on:
   pull_request:
     types: [closed]
     branches: [main]
   workflow_dispatch:
     inputs:
-      release:
-        description: "Force release (skip label check)"
-        type: boolean
-        default: false
       dry-run:
-        description: "Dry run (no publish)"
+        description: "Build everything, publish nothing"
         type: boolean
-        default: false
+        default: true
 
 permissions:
-  contents: write
-  pull-requests: read
+  contents: read
 
 jobs:
-  release:
-    uses: photon-hq/buildspace/.github/workflows/rust-service-release.yaml@v1.11.0
-    with:
-      service-name: git-semantic
-      binary-name: git-semantic
-      crates: '["."]'
-      dry-run: ${{ inputs.dry-run || false }}
-      release: ${{ inputs.release || false }}
-    secrets:
-      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+  version:
+    name: Pick the version
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.merged &&
+      contains(github.event.pull_request.labels.*.name, 'release'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.bump.outputs.tag }}
+      ref: ${{ inputs.dry-run && github.sha || steps.bump.outputs.tag }}
+    steps:
+      # A real release always comes from main, whatever branch started it.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.dry-run && github.sha || 'main' }}
+          fetch-depth: 0
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: git-cliff,cargo-edit
+
+      # feat is a minor bump, a breaking change is major, the rest are patches.
+      - name: Bump the version
+        id: bump
+        run: |
+          tag=$(git cliff --bumped-version)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+          cargo set-version "${tag#v}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --all --message "chore(release): prepare for ${tag#v}"
+          git tag "$tag"
+
+      # Atomic, so a merge that lands in between stops the release here.
+      - name: Push the bump and the tag
+        if: ${{ !inputs.dry-run }}
+        run: git push --atomic origin HEAD:main "${{ steps.bump.outputs.tag }}"
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build
+        run: cargo install --path . --locked --root dist
+
+      - name: Pack
+        run: tar -czf git-semantic-${{ matrix.target }}.tar.gz -C dist/bin .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: git-semantic-*.tar.gz
+
+  crate:
+    name: Publish to crates.io
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Publish
+        run: cargo publish --locked ${{ inputs.dry-run && '--dry-run' || '' }}
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  github-release:
+    name: Create the GitHub release
+    needs: [version, build]
+    if: ${{ !inputs.dry-run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+          fetch-depth: 0
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: git-cliff
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: archives
+          merge-multiple: true
+
+      # The first line of the notes repeats the version already in the title.
+      - name: Create the release
+        run: |
+          git cliff --latest --strip all | sed 1d > notes.md
+          gh release create "$TAG" archives/* --title "git-semantic $TAG" --notes-file notes.md
