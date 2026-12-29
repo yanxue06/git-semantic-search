@@ -116,9 +116,10 @@ pub struct SearchEngine {
 }
 
 impl SearchEngine {
-    pub fn new(mut model_manager: ModelManager) -> Result<Self, SearchError> {
-        model_manager.init()?;
-        Ok(Self { model_manager })
+    /// The model has to be loaded already, except for keyword-only searches,
+    /// which never use it.
+    pub fn new(model_manager: ModelManager) -> Self {
+        Self { model_manager }
     }
 
     /// Rank commits against `query`.
@@ -148,6 +149,9 @@ impl SearchEngine {
         // Compile filters before embedding so a malformed date fails in
         // microseconds instead of after a model forward pass.
         let filter = FilterEngine::new(filters)?;
+
+        // Asking for more results than there are commits means all of them.
+        let k = k.min(index.entries.len());
 
         // Metadata filtering touches scalar fields only — cheap next to a
         // 384-dimensional dot product — so it runs first and defines the search

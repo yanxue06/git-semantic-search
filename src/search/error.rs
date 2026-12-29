@@ -24,7 +24,7 @@ impl SearchError {
                 Some("Use the format YYYY-MM-DD, e.g. --after 2024-01-15")
             }
             Self::IndexNotLoaded => Some("Run: git-semantic index"),
-            Self::Embedding(_) => None, // Delegate to EmbeddingError's own hint
+            Self::Embedding(err) => err.hint(),
         }
     }
 

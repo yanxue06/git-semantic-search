@@ -136,7 +136,7 @@ enum Commands {
         json: bool,
 
         /// Repository path (defaults to current directory)
-        #[arg(long)]
+        #[arg(short, long)]
         path: Option<String>,
     },
 
