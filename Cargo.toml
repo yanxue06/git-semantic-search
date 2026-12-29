@@ -26,8 +26,14 @@ path = "src/main.rs"
 # Git operations
 git2 = "0.21"
 
-# ONNX Runtime for embeddings
-ort = "2.0.0-rc.10"
+# ONNX Runtime for embeddings. Pinned: without `=`, cargo takes any later
+# release candidate, and their APIs differ, so `cargo install` stops building.
+# The defaults minus `copy-dylibs`, which breaks the Windows build on new cargo.
+ort = { version = "=2.0.0-rc.10", default-features = false, features = [
+    "std",
+    "tracing",
+    "download-binaries",
+] }
 
 # Numerical arrays
 ndarray = "0.17"
@@ -67,7 +73,10 @@ directories = "6.0"
 reqwest = { version = "0.13", features = ["blocking", "stream"] }
 
 # Tokenization for text processing
-tokenizers = "0.23"
+# The defaults minus the two only used for training. One of those, esaxx_fast,
+# is C++ built for a different Windows runtime than ONNX Runtime, so debug
+# builds and tests could not link there.
+tokenizers = { version = "0.23", default-features = false, features = ["onig"] }
 clap_complete = "4.6.9"
 
 [dev-dependencies]

@@ -5,6 +5,9 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # A dependency can break the build without anyone pushing here.
+  schedule:
+    - cron: "0 9 * * 1"
 
 env:
   CARGO_TERM_COLOR: always
@@ -16,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
 
@@ -73,3 +76,19 @@ jobs:
 
       - name: Check formatting
         run: cargo fmt --check
+
+  # `cargo install` ignores Cargo.lock, so the lockfile can hide a broken build.
+  install:
+    name: Build without the lockfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check against the newest dependencies
+        run: rm Cargo.lock && cargo check
+        env:
+          # Resolve like `cargo install`: newest version, whatever Rust it asks for.
+          CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: allow

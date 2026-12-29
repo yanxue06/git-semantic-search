@@ -67,7 +67,7 @@ git log -S "mutex"        # Maybe? 🤷
 ### Using Cargo (Recommended)
 
 ```bash
-cargo install git-semantic
+cargo install git-semantic --locked
 ```
 
 Alternatively, download the archive for your OS from the [releases page](https://github.com/yanxue06/git-semantic-search/releases) and put its contents on your `PATH`.
